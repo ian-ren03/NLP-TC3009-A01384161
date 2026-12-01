@@ -123,6 +123,54 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 
 > Estos resultados son preliminares y de validación. La evaluación oficial en test (Tabla 1) se hará una sola vez, tras entrenar los cuatro modelos.
 
+## Modelo D: Transfer Learning y Fine-Tuning (preentrenado)
+
+**Modelo base:** `Helsinki-NLP/opus-mt-en-es` (MarianMT, Transformer encoder–decoder con tokenizador SentencePiece propio, ≈ 78 M de parámetros). Notebook: `notebooks/04_ModeloD_TransferLearning.ipynb`.
+
+**Datos:** las mismas particiones del protocolo. Para entrenar se usa el texto original (sin `clean_text`), con un máximo de 128 subpalabras (0 muestras truncadas en train). Batch de 32 en train y 64 en validación. La regla de vocabularios solo-train aplica a los modelos desde cero; el Modelo D hereda el vocabulario preentrenado del modelo base.
+
+### Configuraciones exploradas
+
+Se probaron dos configuraciones con la misma base de optimización: AdamW, warmup lineal del 10 % con decaimiento lineal, weight decay 0.01 (sin aplicarlo a biases ni LayerNorm), gradient clipping 1.0, precisión mixta fp16, 3 épocas y semilla 23.
+
+| Config. | Learning rate | Capas entrenables | Parámetros entrenables | Tiempo/época |
+|---|---|---|---|---|
+| D-1 | 5e-5 | Todo el modelo | 77,943,296 | ≈ 105 s |
+| D-2 | 2e-5 | Solo el decoder (embeddings y encoder congelados) | 25,486,336 | ≈ 64 s |
+
+Al congelar los embeddings compartidos también queda fija la capa de salida, porque están atados.
+
+### Resultados en validación
+
+| Modelo | Mejor época | Val loss | BLEU val (500 oraciones) |
+|---|---|---|---|
+| Zero-shot (sin entrenar) | n/a | 0.6997 | 54.64 |
+| D-1 | 2 | 0.5718 | 56.55 |
+| **D-2 (seleccionada)** | 3 | **0.5613** | **57.13** |
+
+Pérdida por época:
+
+| Config. | Época | Train loss | Val loss |
+|---|---|---|---|
+| D-1 | 1 / 2 / 3 | 0.6107 / 0.4508 / 0.3497 | 0.5756 / 0.5718 / 0.5787 |
+| D-2 | 1 / 2 / 3 | 0.6087 / 0.5474 / 0.5193 | 0.5687 / 0.5614 / 0.5613 |
+
+![Curvas de aprendizaje del Modelo D](figures/curvas_modeloD.png)
+
+**Diagnóstico:**
+- **D-1** empieza a sobreajustar desde la época 3: la pérdida de entrenamiento sigue bajando (brecha train–val ≈ 0.23) y la de validación sube. Su mejor checkpoint es el de la época 2.
+- **D-2** converge de forma estable: la validación se aplana en la época 3 y la brecha es mucho menor (≈ 0.04). Congelar el encoder y los embeddings actúa como regularización y reduce a un tercio los parámetros entrenables y cerca de un 40 % el tiempo por época.
+- Respecto al zero-shot, el fine-tuning aporta +1.9 BLEU (D-1) y +2.5 BLEU (D-2), con una reducción de la pérdida de validación de ≈ 18–20 %.
+- Un bootstrap pareado sobre las 500 oraciones de validación (1000 remuestreos) muestra que D-2 supera a D-1 en el 81.2 % de los casos: es una ventaja consistente, pero no concluyente.
+
+**Selección:** se eligió D-2 usando únicamente validación (pérdida y BLEU); `test_pairs` no se utilizó. Su checkpoint (`modeloD_D2_best`) es el que se evaluará en test.
+
+### Limitaciones
+
+- Los modelos `opus-mt` se entrenaron con datos de OPUS, que incluyen Tatoeba, por lo que el modelo base podría haber visto oraciones de nuestras particiones (incluida la de test). No se puede descartar y se tiene en cuenta al interpretar su ventaja.
+- La pérdida de D está medida en subpalabras y la de A en palabras, así que no son directamente comparables entre modelos; solo se comparan las curvas dentro de cada modelo.
+- El BLEU de validación es preliminar (500 oraciones, decodificación greedy). La pérdida zero-shot se calculó en fp32 en CPU, mientras las demás pérdidas usaron fp16 en GPU.
+
 ## Estado del proyecto
 
 | Componente | Estado |
@@ -131,5 +179,5 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 | Modelo A: BiLSTM + atención | Entrenado |
 | Modelo B: Transformer compacto | Pendiente |
 | Modelo C: Transformer base | Pendiente |
-| Modelo D: fine-tuning | Pendiente |
+| Modelo D: fine-tuning | Entrenado |
 | Evaluación en test y Tabla 1 | Pendiente |
