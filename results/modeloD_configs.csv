@@ -1,0 +1,3 @@
+config,lr,warmup,weight_decay,epochs,congelado,params_entrenables,mejor_val_loss,bleu_val_500,seg_por_epoca
+D1,5e-05,0.1,0.01,3,False,77943296,0.5718,56.55,105.2
+D2,2e-05,0.1,0.01,3,True,25486336,0.5613,57.13,64.0
