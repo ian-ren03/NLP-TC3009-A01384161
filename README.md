@@ -123,6 +123,50 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 
 > Estos resultados son preliminares y de validación. La evaluación oficial en test (Tabla 1) se hará una sola vez, tras entrenar los cuatro modelos.
 
+## Modelo B: Transformer compacto (desde cero)
+
+**Implementación:** PyTorch, en `src/transformer.py`. Notebook: `notebooks/02_modelo_b_transformer_compacto.ipynb`.
+
+| Parámetro | Valor |
+|---|---|
+| `d_model` / `num_heads` / `d_ff` / capas | 128 / 4 / 512 / 2 |
+| Dropout | 0.1 |
+| `PositionalEmbedding` | matriz de forma `(1, 256, 128)`, sumada a lo largo de `x.size(1)` (`batch_first=True`) |
+| Optimizador | Adam, lr = 1e-3, betas (0.9, 0.98), eps 1e-9 |
+| Scheduler | `ReduceLROnPlateau` (factor 0.5, paciencia 2) sobre `val_loss` |
+| Épocas | 25, sin early stopping (se guarda el mejor checkpoint por `val_loss`) |
+| Otros | gradient clipping 1.0, mixed precision |
+| **Parámetros entrenables** | **3,686,619** |
+
+**Entrenamiento:** la validación mejora hasta la época 16 (val loss 1.8293, perplejidad 6.23) y después sube hasta 1.9131 en la época 25, mientras la pérdida de entrenamiento baja de 0.86 a 0.55. Es sobreajuste claro; el modelo evaluado en test es el checkpoint de la época 16. Tiempo por época ≈ 8.8 s (RTX 4050 laptop).
+
+![Curvas del Modelo B](figures/modelo_b_curvas.png)
+
+![Atención del Modelo B](figures/modelo_b_atencion.png)
+
+## Modelo C: Transformer base (desde cero)
+
+**Implementación:** misma clase que el Modelo B (`src/transformer.py`), escalada. Notebook: `notebooks/03_modelo_c_transformer_base.ipynb`.
+
+| Parámetro | Valor |
+|---|---|
+| `d_model` / `num_heads` / `d_ff` / capas | 512 / 8 / 2048 / 6 |
+| Dropout | 0.1 |
+| `PositionalEmbedding` | matriz de forma `(1, 256, 512)` |
+| Optimizador | Adam, lr = 1e-4, betas (0.9, 0.98), eps 1e-9, sin scheduler |
+| Épocas | 20 |
+| Otros | gradient clipping 1.0, mixed precision |
+| **Parámetros entrenables** | **55,158,107** |
+
+**Entrenamiento:** la validación baja de 5.14 a 2.4990 (perplejidad 12.17) y todavía sigue bajando en la época 20, con el train en 1.60. **El modelo no llegó a converger** con este presupuesto (lr 1e-4 constante, 20 épocas); no se observa sobreajuste. Su rendimiento en test debe leerse como el de un modelo sin entrenar por completo, no como el límite de la arquitectura. Tiempo por época ≈ 44 s (RTX 4050 laptop).
+
+![Curvas del Modelo C](figures/modelo_c_curvas.png)
+
+![Atención del Modelo C](figures/modelo_c_atencion.png)
+
+> **Nota de comparación B vs C:** además de la capacidad, difieren en el learning rate (1e-3 con scheduler frente a 1e-4 constante) y en las épocas (25 frente a 20), así que la diferencia entre ambos no se puede atribuir solo al tamaño del modelo.
+
+
 ## Modelo D: Transfer Learning y Fine-Tuning (preentrenado)
 
 **Modelo base:** `Helsinki-NLP/opus-mt-en-es` (MarianMT, Transformer encoder–decoder con tokenizador SentencePiece propio, ≈ 78 M de parámetros). Notebook: `notebooks/04_ModeloD_TransferLearning.ipynb`.
