@@ -15,15 +15,13 @@ from src.persist import save_experiment
 from src.transformer import count_trainable_parameters
 
 
-def train_epoch(
-    model: nn.Module,
-    loader,
-    optimizer: torch.optim.Optimizer,
-    criterion: nn.Module,
-    device: str,
-    grad_clip: float = 1.0,
-    scaler: torch.amp.GradScaler | None = None,
-) -> float:
+def _ensure_parent_dir(path):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def train_epoch(model, loader, optimizer, criterion, device, grad_clip=1.0, scaler=None):
     model.train()
     total_loss = 0.0
     total_tokens = 0
@@ -60,12 +58,7 @@ def train_epoch(
 
 
 @torch.no_grad()
-def evaluate_loss(
-    model: nn.Module,
-    loader,
-    criterion: nn.Module,
-    device: str,
-) -> tuple[float, float]:
+def evaluate_loss(model, loader, criterion, device):
     model.eval()
     total_loss = 0.0
     total_tokens = 0
@@ -88,23 +81,19 @@ def evaluate_loss(
 
 
 def train_transformer(
-    model: nn.Module,
+    model,
     train_loader,
     val_loader,
-    optimizer: torch.optim.Optimizer,
-    epochs: int,
-    model_name: str,
-    save_dir: str,
-    device: str,
-    grad_clip: float = 1.0,
-    patience: int | None = None,
-    use_amp: bool = True,
+    optimizer,
+    epochs,
+    model_name,
+    save_dir,
+    device,
+    grad_clip=1.0,
+    patience=None,
+    use_amp=True,
     scheduler=None,
-) -> dict:
-    """Entrena un modelo Transformer guardando el mejor checkpoint según val_loss.
-
-    Nunca accede a test_pairs (regla de aislamiento absoluto).
-    """
+):
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_IDX)
     scaler = torch.amp.GradScaler("cuda") if (use_amp and str(device).startswith("cuda")) else None
     os.makedirs(save_dir, exist_ok=True)
@@ -149,22 +138,21 @@ def train_transformer(
             no_improve += 1
 
         print(
-            f"Época {epoch:02d}/{epochs} | "
+            f"Epoca {epoch:02d}/{epochs} | "
             f"Train Loss: {tr_loss:.4f} | "
             f"Val Loss: {val_loss:.4f} (PPL: {val_ppl:.2f}) | "
             f"Tiempo: {elapsed:.1f}s{marker}"
         )
 
         if patience is not None and no_improve >= patience:
-            print(f"Early stopping activado en época {epoch} (paciencia={patience}).")
+            print(f"Early stopping en epoca {epoch} (paciencia={patience}).")
             break
 
-    # Guardar también el estado final para tener el historial completo de sobreajuste
     save_experiment(model, optimizer, history, f"{model_name}_last", save_dir)
     return history
 
 
-def decode_ids(ids: list[int], idx2word: dict[int, str]) -> str:
+def decode_ids(ids, idx2word):
     tokens = []
     for idx in ids:
         if idx == SOS_IDX:
@@ -178,15 +166,7 @@ def decode_ids(ids: list[int], idx2word: dict[int, str]) -> str:
 
 
 @torch.no_grad()
-def translate_pairs(
-    model: nn.Module,
-    pairs: list[tuple[str, str]],
-    eng_word2idx: dict[str, int],
-    spa_idx2word: dict[int, str],
-    device: str,
-    batch_size: int = 64,
-    max_len: int = 64,
-) -> list[str]:
+def translate_pairs(model, pairs, eng_word2idx, spa_idx2word, device, batch_size=64, max_len=64):
     model.eval()
     predictions = []
 
@@ -205,19 +185,11 @@ def translate_pairs(
 
 
 @torch.no_grad()
-def measure_inference_latency_ms(
-    model: nn.Module,
-    pairs: list[tuple[str, str]],
-    eng_word2idx: dict[str, int],
-    device: str,
-    n_samples: int = 200,
-    max_len: int = 64,
-) -> float:
-    """Mide latencia promedio de inferencia (ms/oración) con batch_size=1."""
+def measure_inference_latency_ms(model, pairs, eng_word2idx, device, n_samples=200, max_len=64):
+    # Latencia promedio por oracion con batch_size=1
     model.eval()
     sample_pairs = pairs[: min(n_samples, len(pairs))]
 
-    # Warm-up
     for en, _ in sample_pairs[:5]:
         src = torch.tensor([encode(en, eng_word2idx)], dtype=torch.long, device=device)
         _ = model.generate_greedy(src, SOS_IDX, EOS_IDX, max_len=max_len)
@@ -231,16 +203,13 @@ def measure_inference_latency_ms(
         _ = model.generate_greedy(src, SOS_IDX, EOS_IDX, max_len=max_len)
     if str(device).startswith("cuda"):
         torch.cuda.synchronize()
+
     total_ms = (time.perf_counter() - t0) * 1000.0
     return total_ms / len(sample_pairs)
 
 
-def compute_bleu_breakdown(
-    predictions: list[str],
-    pairs: list[tuple[str, str]],
-    train_en_set: set[str] | None = None,
-) -> dict:
-    """Calcula sacrebleu con normalización simétrica (clean_text) global y por longitud."""
+def compute_bleu_breakdown(predictions, pairs, train_en_set=None):
+    # Normalizacion simetrica con clean_text antes de sacrebleu
     preds_clean = [clean_text(p) for p in predictions]
     refs_clean = [clean_text(es) for _, es in pairs]
 
@@ -279,28 +248,27 @@ def compute_bleu_breakdown(
     return result
 
 
-def get_qualitative_indices(test_pairs: list[tuple[str, str]]) -> list[int]:
-    """Selecciona 5 índices deterministas de test_pairs (2 medias y 3 complejas > 20 palabras)."""
+def get_qualitative_indices(test_pairs):
+    # 2 oraciones medias (10-15 palabras) y 3 largas (>20 palabras)
     med = [i for i, (en, _) in enumerate(test_pairs) if 10 <= len(en.split()) <= 15]
     long_complex = [i for i, (en, _) in enumerate(test_pairs) if len(en.split()) > 20]
     return [med[0], med[10], long_complex[0], long_complex[5], long_complex[10]]
 
 
 def evaluate_on_test(
-    model: nn.Module,
-    model_name: str,
+    model,
+    model_name,
     test_loader,
-    test_pairs: list[tuple[str, str]],
-    eng_word2idx: dict[str, int],
-    spa_word2idx: dict[str, int],
-    history: dict,
-    device: str,
-    train_pairs: list[tuple[str, str]] | None = None,
-    results_dir: str = "results",
-    batch_size: int = 64,
-    max_len: int = 64,
-) -> tuple[dict, list[str]]:
-    """Evaluación final completa sobre test_pairs para llenar el Cuadro 1."""
+    test_pairs,
+    eng_word2idx,
+    spa_word2idx,
+    history,
+    device,
+    train_pairs=None,
+    results_dir="results",
+    batch_size=64,
+    max_len=64,
+):
     os.makedirs(results_dir, exist_ok=True)
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_IDX)
     test_loss, test_ppl = evaluate_loss(model, test_loader, criterion, device)
@@ -344,14 +312,15 @@ def evaluate_on_test(
     }
 
     out_path = os.path.join(results_dir, f"{model_name}_metrics.json")
+    _ensure_parent_dir(out_path)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
     print(f"Resultados guardados en: {out_path}")
     return summary, predictions
 
 
-def plot_learning_curves(history: dict, title: str, save_path: str):
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+def plot_learning_curves(history, title, save_path):
+    _ensure_parent_dir(save_path)
     epochs = range(1, len(history["train_loss"]) + 1)
     best_ep = history["best_epoch"]
     best_val = history["best_val_loss"]
@@ -359,31 +328,31 @@ def plot_learning_curves(history: dict, title: str, save_path: str):
     plt.figure(figsize=(8, 5))
     plt.plot(epochs, history["train_loss"], marker="o", label="Train Loss")
     plt.plot(epochs, history["val_loss"], marker="s", label="Validation Loss")
-    plt.axvline(best_ep, color="gray", linestyle="--", alpha=0.7, label=f"Mejor época ({best_ep}: {best_val:.3f})")
+    plt.axvline(best_ep, color="gray", linestyle="--", alpha=0.7, label=f"Mejor epoca ({best_ep}: {best_val:.3f})")
     plt.title(title)
-    plt.xlabel("Época")
+    plt.xlabel("Epoca")
     plt.ylabel("Cross-Entropy Loss")
     plt.grid(True, alpha=0.3)
     plt.legend()
     plt.tight_layout()
     plt.savefig(save_path, dpi=200)
     plt.show()
-    print(f"Gráfica guardada en: {save_path}")
+    plt.close()
+    print(f"Grafica guardada en: {save_path}")
 
 
 @torch.no_grad()
 def plot_attention_heatmap(
-    model: nn.Module,
-    sentence_en: str,
-    eng_word2idx: dict[str, int],
-    spa_idx2word: dict[int, str],
-    device: str,
-    title: str,
-    save_path: str,
-    max_len: int = 50,
+    model,
+    sentence_en,
+    eng_word2idx,
+    spa_idx2word,
+    device,
+    title,
+    save_path,
+    max_len=50,
 ):
-    """Genera y guarda el mapa de calor de Cross-Attention (última capa del Decoder)."""
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    _ensure_parent_dir(save_path)
     model.eval()
 
     src_tokens = clean_text(sentence_en).split()
@@ -393,8 +362,8 @@ def plot_attention_heatmap(
     out_ids, attn = model.generate_greedy(
         src_tensor, SOS_IDX, EOS_IDX, max_len=max_len, return_attn=True
     )
-    # attn tiene forma (1, tgt_len_in, src_len); out_ids tiene <sos> al inicio
-    pred_ids = out_ids[0].cpu().tolist()[1:]  # sin <sos>
+    # attn tiene forma (1, T_out, M) y out_ids empieza con <sos>
+    pred_ids = out_ids[0].cpu().tolist()[1:]
     tgt_tokens = []
     for idx in pred_ids:
         tok = spa_idx2word.get(idx, "<unk>")
@@ -406,18 +375,19 @@ def plot_attention_heatmap(
 
     fig, ax = plt.subplots(figsize=(max(7, len(src_tokens) * 0.65), max(5, len(tgt_tokens) * 0.55)))
     im = ax.imshow(attn_matrix, cmap="viridis", aspect="auto")
-    fig.colorbar(im, ax=ax, label="Peso de atención $\\alpha_{ij}$")
+    fig.colorbar(im, ax=ax, label="Peso de atencion")
 
     ax.set_xticks(range(len(src_tokens)))
     ax.set_xticklabels(src_tokens, rotation=45, ha="right")
     ax.set_yticks(range(len(tgt_tokens)))
     ax.set_yticklabels(tgt_tokens)
-    ax.set_xlabel("Tokens de entrada (Inglés)")
-    ax.set_ylabel("Tokens generados (Español)")
+    ax.set_xlabel("Tokens de entrada (Ingles)")
+    ax.set_ylabel("Tokens generados (Espanol)")
     ax.set_title(title)
 
     plt.tight_layout()
     plt.savefig(save_path, dpi=200)
     plt.show()
+    plt.close()
     print(f"Heatmap guardado en: {save_path}")
     return " ".join(t for t in tgt_tokens if t != "<eos>")

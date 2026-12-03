@@ -3,7 +3,6 @@ import torch
 import torch.nn as nn
 
 
-# Configuraciones oficiales del proyecto (Sección 4 del enunciado)
 MODEL_B_CONFIG = {
     "name": "modelo_b_transformer_compacto",
     "d_model": 128,
@@ -26,15 +25,7 @@ MODEL_C_CONFIG = {
 
 
 class PositionalEmbedding(nn.Module):
-    """Codificación posicional sinusoidal compatible con batch_first=True.
-
-    Corrección obligatoria de dimensiones:
-    La matriz posicional `pe` tiene forma exacta (1, max_seq_len, d_model) y se
-    suma a lo largo de la dimensión temporal `x.size(1)` para hacer broadcasting
-    correcto sobre el tamaño de batch (dimensión 0).
-    """
-
-    def __init__(self, d_model: int, max_seq_len: int = 256, dropout: float = 0.1):
+    def __init__(self, d_model, max_seq_len=256, dropout=0.1):
         super().__init__()
         self.dropout = nn.Dropout(dropout)
 
@@ -47,149 +38,189 @@ class PositionalEmbedding(nn.Module):
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)
 
-        # Forma obligatoria: (1, max_seq_len, d_model) para tensores (B, T, D)
-        pe = pe.unsqueeze(0)
-        self.register_buffer("pe", pe)
+        # (1, max_seq_len, d_model) para tensores batch_first=True
+        self.register_buffer("pe", pe.unsqueeze(0))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (batch_size, seq_len, d_model)
-        seq_len = x.size(1)
-        x = x + self.pe[:, :seq_len, :]
+    def forward(self, x):
+        x = x + self.pe[:, :x.size(1), :]
         return self.dropout(x)
 
 
-class EncoderLayer(nn.Module):
-    """Capa del Encoder Transformer (Pre-LN) con Multi-Head Self-Attention."""
-
-    def __init__(self, d_model: int, num_heads: int, d_ff: int, dropout: float = 0.1):
+class PositionFeedForward(nn.Module):
+    def __init__(self, d_model, d_ff, dropout=0.1):
         super().__init__()
-        self.norm1 = nn.LayerNorm(d_model)
-        self.self_attn = nn.MultiheadAttention(
-            embed_dim=d_model,
-            num_heads=num_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
-        self.dropout1 = nn.Dropout(dropout)
+        self.fc1 = nn.Linear(d_model, d_ff)
+        self.fc2 = nn.Linear(d_ff, d_model)
+        self.dropout = nn.Dropout(dropout)
 
+    def forward(self, x):
+        return self.fc2(self.dropout(torch.relu(self.fc1(x))))
+
+
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_model, num_heads, dropout=0.1):
+        super().__init__()
+        assert d_model % num_heads == 0, "d_model debe ser divisible por num_heads"
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_k = nn.Linear(d_model, d_model)
+        self.W_v = nn.Linear(d_model, d_model)
+        self.W_o = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout)
+
+    def scale_dot_product(self, Q, K, V, mask=None):
+        scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(self.d_k)
+        if mask is not None:
+            fill_val = -1e4 if scores.dtype == torch.float16 else -1e9
+            scores = scores.masked_fill(mask == 0, fill_val)
+        attn = torch.softmax(scores, dim=-1)
+        output = torch.matmul(self.dropout(attn), V)
+        return output, attn
+
+    def forward(self, Q, K, V, mask=None, return_attn=False):
+        batch_size = Q.size(0)
+
+        Q = self.W_q(Q).view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        K = self.W_k(K).view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        V = self.W_v(V).view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+
+        out, attn = self.scale_dot_product(Q, K, V, mask=mask)
+        out = out.transpose(1, 2).contiguous().view(batch_size, -1, self.d_model)
+        out = self.W_o(out)
+
+        if return_attn:
+            return out, attn
+        return out
+
+
+class EncoderSubLayer(nn.Module):
+    def __init__(self, d_model, num_heads, d_ff, dropout=0.1, pre_ln=False):
+        super().__init__()
+        self.pre_ln = pre_ln
+        self.self_attn = MultiHeadAttention(d_model, num_heads, dropout)
+        self.ffn = PositionFeedForward(d_model, d_ff, dropout)
+        self.norm1 = nn.LayerNorm(d_model)
         self.norm2 = nn.LayerNorm(d_model)
-        self.ffn = nn.Sequential(
-            nn.Linear(d_model, d_ff),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(d_ff, d_model),
-        )
+        self.dropout1 = nn.Dropout(dropout)
         self.dropout2 = nn.Dropout(dropout)
 
-    def forward(
-        self,
-        x: torch.Tensor,
-        src_key_padding_mask: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        x_norm = self.norm1(x)
-        attn_out, _ = self.self_attn(
-            x_norm,
-            x_norm,
-            x_norm,
-            key_padding_mask=src_key_padding_mask,
-            need_weights=False,
-        )
-        x = x + self.dropout1(attn_out)
-
-        ffn_out = self.ffn(self.norm2(x))
-        x = x + self.dropout2(ffn_out)
+    def forward(self, x, source_mask=None):
+        if self.pre_ln:
+            x_norm = self.norm1(x)
+            x = x + self.dropout1(self.self_attn(x_norm, x_norm, x_norm, mask=source_mask))
+            x = x + self.dropout2(self.ffn(self.norm2(x)))
+        else:
+            x = self.norm1(x + self.dropout1(self.self_attn(x, x, x, mask=source_mask)))
+            x = self.norm2(x + self.dropout2(self.ffn(x)))
         return x
 
 
-class DecoderLayer(nn.Module):
-    """Capa del Decoder Transformer (Pre-LN) con Self-Attention causal y Cross-Attention."""
-
-    def __init__(self, d_model: int, num_heads: int, d_ff: int, dropout: float = 0.1):
+class Encoder(nn.Module):
+    def __init__(self, d_model, num_heads, d_ff, num_layers, dropout=0.1, pre_ln=False):
         super().__init__()
+        self.pre_ln = pre_ln
+        self.layers = nn.ModuleList(
+            [EncoderSubLayer(d_model, num_heads, d_ff, dropout, pre_ln=pre_ln) for _ in range(num_layers)]
+        )
+        self.final_norm = nn.LayerNorm(d_model) if pre_ln else None
+
+    def forward(self, x, source_mask=None):
+        for layer in self.layers:
+            x = layer(x, source_mask=source_mask)
+        if self.final_norm is not None:
+            x = self.final_norm(x)
+        return x
+
+
+class DecoderSubLayer(nn.Module):
+    def __init__(self, d_model, num_heads, d_ff, dropout=0.1, pre_ln=False):
+        super().__init__()
+        self.pre_ln = pre_ln
+        self.self_attn = MultiHeadAttention(d_model, num_heads, dropout)
+        self.cross_attn = MultiHeadAttention(d_model, num_heads, dropout)
+        self.ffn = PositionFeedForward(d_model, d_ff, dropout)
         self.norm1 = nn.LayerNorm(d_model)
-        self.self_attn = nn.MultiheadAttention(
-            embed_dim=d_model,
-            num_heads=num_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
-        self.dropout1 = nn.Dropout(dropout)
-
         self.norm2 = nn.LayerNorm(d_model)
-        self.cross_attn = nn.MultiheadAttention(
-            embed_dim=d_model,
-            num_heads=num_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
-        self.dropout2 = nn.Dropout(dropout)
-
         self.norm3 = nn.LayerNorm(d_model)
-        self.ffn = nn.Sequential(
-            nn.Linear(d_model, d_ff),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(d_ff, d_model),
-        )
+        self.dropout1 = nn.Dropout(dropout)
+        self.dropout2 = nn.Dropout(dropout)
         self.dropout3 = nn.Dropout(dropout)
 
-    def forward(
-        self,
-        x: torch.Tensor,
-        memory: torch.Tensor,
-        tgt_mask: torch.Tensor | None = None,
-        tgt_key_padding_mask: torch.Tensor | None = None,
-        memory_key_padding_mask: torch.Tensor | None = None,
-        return_attn: bool = False,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        # 1. Masked Self-Attention
-        x_norm = self.norm1(x)
-        self_out, _ = self.self_attn(
-            x_norm,
-            x_norm,
-            x_norm,
-            attn_mask=tgt_mask,
-            key_padding_mask=tgt_key_padding_mask,
-            need_weights=False,
+    def forward(self, x, encoder_out, source_mask=None, target_mask=None, return_attn=False):
+        if self.pre_ln:
+            x_norm = self.norm1(x)
+            x = x + self.dropout1(self.self_attn(x_norm, x_norm, x_norm, mask=target_mask))
+
+            x_norm = self.norm2(x)
+            if return_attn:
+                cross_out, attn = self.cross_attn(
+                    x_norm, encoder_out, encoder_out, mask=source_mask, return_attn=True
+                )
+            else:
+                cross_out = self.cross_attn(x_norm, encoder_out, encoder_out, mask=source_mask)
+                attn = None
+            x = x + self.dropout2(cross_out)
+            x = x + self.dropout3(self.ffn(self.norm3(x)))
+        else:
+            x = self.norm1(x + self.dropout1(self.self_attn(x, x, x, mask=target_mask)))
+            if return_attn:
+                cross_out, attn = self.cross_attn(
+                    x, encoder_out, encoder_out, mask=source_mask, return_attn=True
+                )
+            else:
+                cross_out = self.cross_attn(x, encoder_out, encoder_out, mask=source_mask)
+                attn = None
+            x = self.norm2(x + self.dropout2(cross_out))
+            x = self.norm3(x + self.dropout3(self.ffn(x)))
+
+        if return_attn:
+            return x, attn
+        return x
+
+
+class Decoder(nn.Module):
+    def __init__(self, d_model, num_heads, d_ff, num_layers, dropout=0.1, pre_ln=False):
+        super().__init__()
+        self.pre_ln = pre_ln
+        self.layers = nn.ModuleList(
+            [DecoderSubLayer(d_model, num_heads, d_ff, dropout, pre_ln=pre_ln) for _ in range(num_layers)]
         )
-        x = x + self.dropout1(self_out)
+        self.final_norm = nn.LayerNorm(d_model) if pre_ln else None
 
-        # 2. Cross-Attention (query=decoder, key/value=encoder memory)
-        x_norm = self.norm2(x)
-        cross_out, attn_weights = self.cross_attn(
-            x_norm,
-            memory,
-            memory,
-            key_padding_mask=memory_key_padding_mask,
-            need_weights=return_attn,
-            average_attn_weights=True,
-        )
-        x = x + self.dropout2(cross_out)
+    def forward(self, x, encoder_out, source_mask=None, target_mask=None, return_attn=False):
+        last_attn = None
+        for i, layer in enumerate(self.layers):
+            want_attn = return_attn and (i == len(self.layers) - 1)
+            if want_attn:
+                x, last_attn = layer(
+                    x, encoder_out, source_mask=source_mask, target_mask=target_mask, return_attn=True
+                )
+            else:
+                x = layer(x, encoder_out, source_mask=source_mask, target_mask=target_mask, return_attn=False)
 
-        # 3. Feed-Forward
-        ffn_out = self.ffn(self.norm3(x))
-        x = x + self.dropout3(ffn_out)
-        return x, attn_weights
+        if self.final_norm is not None:
+            x = self.final_norm(x)
+        if return_attn:
+            return x, last_attn
+        return x
 
 
-class TransformerNMT(nn.Module):
-    """Arquitectura Encoder-Decoder Transformer desde cero para NMT (EN -> ES).
-
-    Sirve tanto para el Modelo B (Compacto) como para el Modelo C (Base)
-    variando d_model, num_heads, d_ff y num_layers.
-    """
-
+class Transformer(nn.Module):
     def __init__(
         self,
-        src_vocab_size: int,
-        tgt_vocab_size: int,
-        d_model: int = 128,
-        num_heads: int = 4,
-        d_ff: int = 512,
-        num_layers: int = 2,
-        dropout: float = 0.1,
-        max_seq_len: int = 256,
-        pad_idx: int = 0,
+        src_vocab_size,
+        tgt_vocab_size,
+        d_model=128,
+        num_heads=4,
+        d_ff=512,
+        num_layers=2,
+        dropout=0.1,
+        max_seq_len=256,
+        pad_idx=0,
+        pre_ln=False,
     ):
         super().__init__()
         self.d_model = d_model
@@ -198,19 +229,12 @@ class TransformerNMT(nn.Module):
 
         self.src_embedding = nn.Embedding(src_vocab_size, d_model, padding_idx=pad_idx)
         self.tgt_embedding = nn.Embedding(tgt_vocab_size, d_model, padding_idx=pad_idx)
-        self.pos_encoding = PositionalEmbedding(d_model, max_seq_len, dropout)
+        self.pos_embedding = PositionalEmbedding(d_model, max_seq_len, dropout)
 
-        self.encoder_layers = nn.ModuleList(
-            [EncoderLayer(d_model, num_heads, d_ff, dropout) for _ in range(num_layers)]
-        )
-        self.encoder_norm = nn.LayerNorm(d_model)
-
-        self.decoder_layers = nn.ModuleList(
-            [DecoderLayer(d_model, num_heads, d_ff, dropout) for _ in range(num_layers)]
-        )
-        self.decoder_norm = nn.LayerNorm(d_model)
-
+        self.encoder = Encoder(d_model, num_heads, d_ff, num_layers, dropout, pre_ln=pre_ln)
+        self.decoder = Decoder(d_model, num_heads, d_ff, num_layers, dropout, pre_ln=pre_ln)
         self.output_proj = nn.Linear(d_model, tgt_vocab_size)
+
         self._init_weights()
 
     def _init_weights(self):
@@ -218,119 +242,74 @@ class TransformerNMT(nn.Module):
             if p.dim() > 1:
                 nn.init.xavier_uniform_(p)
 
-    @staticmethod
-    def generate_causal_mask(seq_len: int, device: torch.device) -> torch.Tensor:
-        """Máscara booleana triangular superior: True indica posiciones futuras bloqueadas."""
-        return torch.triu(
-            torch.ones((seq_len, seq_len), device=device, dtype=torch.bool),
-            diagonal=1,
+    def mask(self, source, target):
+        # source_mask: (B, 1, 1, M), target_mask: (B, 1, T, T)
+        source_mask = (source != self.pad_idx).unsqueeze(1).unsqueeze(2)
+        target_pad_mask = (target != self.pad_idx).unsqueeze(1).unsqueeze(2)
+        seq_len = target.size(1)
+        nopeak_mask = torch.tril(
+            torch.ones((1, 1, seq_len, seq_len), device=target.device, dtype=torch.bool)
         )
+        target_mask = target_pad_mask & nopeak_mask
+        return source_mask, target_mask
 
-    def encode(
-        self,
-        src: torch.Tensor,
-        src_key_padding_mask: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        x = self.pos_encoding(self.src_embedding(src) * self.scale)
-        for layer in self.encoder_layers:
-            x = layer(x, src_key_padding_mask=src_key_padding_mask)
-        return self.encoder_norm(x)
+    def encode(self, source, source_mask):
+        x = self.pos_embedding(self.src_embedding(source) * self.scale)
+        return self.encoder(x, source_mask=source_mask)
 
-    def decode(
-        self,
-        tgt_in: torch.Tensor,
-        memory: torch.Tensor,
-        tgt_mask: torch.Tensor | None = None,
-        tgt_key_padding_mask: torch.Tensor | None = None,
-        memory_key_padding_mask: torch.Tensor | None = None,
-        return_attn: bool = False,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        x = self.pos_encoding(self.tgt_embedding(tgt_in) * self.scale)
-        last_attn = None
-        for idx, layer in enumerate(self.decoder_layers):
-            want_attn = return_attn and (idx == len(self.decoder_layers) - 1)
-            x, attn_weights = layer(
-                x,
-                memory,
-                tgt_mask=tgt_mask,
-                tgt_key_padding_mask=tgt_key_padding_mask,
-                memory_key_padding_mask=memory_key_padding_mask,
-                return_attn=want_attn,
-            )
-            if want_attn:
-                last_attn = attn_weights
-        logits = self.output_proj(self.decoder_norm(x))
-        return logits, last_attn
-
-    def forward(
-        self,
-        src: torch.Tensor,
-        tgt_in: torch.Tensor,
-        return_attn: bool = False,
-    ):
-        src_key_padding_mask = src == self.pad_idx
-        tgt_key_padding_mask = tgt_in == self.pad_idx
-        tgt_mask = self.generate_causal_mask(tgt_in.size(1), tgt_in.device)
-
-        memory = self.encode(src, src_key_padding_mask=src_key_padding_mask)
-        logits, attn_weights = self.decode(
-            tgt_in,
-            memory,
-            tgt_mask=tgt_mask,
-            tgt_key_padding_mask=tgt_key_padding_mask,
-            memory_key_padding_mask=src_key_padding_mask,
-            return_attn=return_attn,
-        )
+    def decode(self, target, encoder_out, source_mask, target_mask, return_attn=False):
+        x = self.pos_embedding(self.tgt_embedding(target) * self.scale)
         if return_attn:
-            return logits, attn_weights
-        return logits
+            dec_out, attn = self.decoder(
+                x, encoder_out, source_mask=source_mask, target_mask=target_mask, return_attn=True
+            )
+            return self.output_proj(dec_out), attn
+        dec_out = self.decoder(
+            x, encoder_out, source_mask=source_mask, target_mask=target_mask, return_attn=False
+        )
+        return self.output_proj(dec_out)
+
+    def forward(self, source, target, return_attn=False):
+        source_mask, target_mask = self.mask(source, target)
+        encoder_out = self.encode(source, source_mask)
+        if return_attn:
+            logits, attn = self.decode(target, encoder_out, source_mask, target_mask, return_attn=True)
+            # Promedio sobre cabezas: (B, T, M)
+            return logits, attn.mean(dim=1)
+        return self.decode(target, encoder_out, source_mask, target_mask, return_attn=False)
 
     @torch.no_grad()
-    def generate_greedy(
-        self,
-        src: torch.Tensor,
-        sos_idx: int,
-        eos_idx: int,
-        max_len: int = 64,
-        return_attn: bool = False,
-    ):
-        """Decodificación autorregresiva greedy (soporta lotes y extracción de atención)."""
+    def generate_greedy(self, source, sos_idx, eos_idx, max_len=64, return_attn=False):
         self.eval()
-        batch_size = src.size(0)
-        device = src.device
+        batch_size = source.size(0)
+        device = source.device
 
-        src_key_padding_mask = src == self.pad_idx
-        memory = self.encode(src, src_key_padding_mask=src_key_padding_mask)
+        source_mask = (source != self.pad_idx).unsqueeze(1).unsqueeze(2)
+        encoder_out = self.encode(source, source_mask)
 
         ys = torch.full((batch_size, 1), sos_idx, dtype=torch.long, device=device)
         finished = torch.zeros(batch_size, dtype=torch.bool, device=device)
         last_attn = None
 
         for _ in range(max_len):
-            tgt_mask = self.generate_causal_mask(ys.size(1), device)
-            logits, attn_weights = self.decode(
-                ys,
-                memory,
-                tgt_mask=tgt_mask,
-                tgt_key_padding_mask=None,
-                memory_key_padding_mask=src_key_padding_mask,
-                return_attn=return_attn,
-            )
+            _, target_mask = self.mask(source, ys)
+            if return_attn:
+                logits, attn = self.decode(ys, encoder_out, source_mask, target_mask, return_attn=True)
+                last_attn = attn
+            else:
+                logits = self.decode(ys, encoder_out, source_mask, target_mask, return_attn=False)
+
             next_token = logits[:, -1, :].argmax(dim=-1)
-            next_token = torch.where(
-                finished, torch.full_like(next_token, eos_idx), next_token
-            )
+            next_token = torch.where(finished, torch.full_like(next_token, eos_idx), next_token)
             ys = torch.cat([ys, next_token.unsqueeze(1)], dim=1)
             finished = finished | (next_token == eos_idx)
-            if return_attn:
-                last_attn = attn_weights
             if finished.all():
                 break
 
         if return_attn:
-            return ys, last_attn
+            return ys, last_attn.mean(dim=1)
         return ys
 
 
-def count_trainable_parameters(model: nn.Module) -> int:
+def count_trainable_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
