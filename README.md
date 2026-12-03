@@ -215,6 +215,28 @@ Pérdida por época:
 - La pérdida de D está medida en subpalabras y la de A en palabras, así que no son directamente comparables entre modelos; solo se comparan las curvas dentro de cada modelo.
 - El BLEU de validación es preliminar (500 oraciones, decodificación greedy). La pérdida zero-shot se calculó en fp32 en CPU, mientras las demás pérdidas usaron fp16 en GPU.
 
+## Resultados en test (parciales)
+
+Evaluación única sobre `test_pairs` con el checkpoint elegido por validación. Los modelos A y D se evaluarán con la misma función.
+
+| Métrica | Mod. A | Mod. B | Mod. C | Mod. D |
+|---|---|---|---|---|
+| Corpus BLEU global | pendiente | 36.41 | 19.57 | pendiente |
+| BLEU oraciones medias (8–18 pal.) | pendiente | 36.66 | 19.79 | pendiente |
+| BLEU oraciones largas (> 18 pal.) | pendiente | 25.14 | 7.32 | pendiente |
+| BLEU en fuentes no vistas en train | pendiente | 35.67 | 17.94 | pendiente |
+| Loss en test | pendiente | 1.8233 | 2.4958 | pendiente |
+| Perplejidad en test | pendiente | 6.19 | 12.13 | pendiente |
+| Parámetros entrenables | 7,683,419 | 3,686,619 | 55,158,107 | 25,486,336 (D-2) |
+| Tiempo / época | ≈ 8 s (Colab) | ≈ 8.8 s (local) | ≈ 44 s (local) | ≈ 64 s (Colab) |
+| Latencia (ms/oración) | pendiente | 25.61 | 88.12 | pendiente |
+
+Los tiempos de A y D se midieron en Colab y los de B y C en una GPU local, así que no son directamente comparables; la latencia de los cuatro modelos se medirá en la misma máquina.
+
+La brecha entre el BLEU global y el de fuentes no vistas es de 0.74 puntos en B y de 1.63 en C.
+
+**Observaciones cualitativas (test):** el Modelo B pierde información en oraciones largas y repite palabras (por ejemplo, "pasaporte" varias veces); el Modelo C genera bucles de repetición y muchos `<unk>`, coherente con un modelo sin converger.
+
 ## Estado del proyecto
 
 | Componente | Estado |
