@@ -337,7 +337,7 @@ Se compararon los cuatro modelos en 5 oraciones de test, elegidas con una regla 
 
 1. **Entorno:** Google Colab con GPU (los resultados se obtuvieron en una Tesla T4). Clonar el repositorio e instalar dependencias: `pip install -r requirements.txt`.
 2. **Datos:** cada notebook descarga `spa.txt` (ManyThings) y ejecuta el bloque oficial de partición; un `assert` verifica el SHA-256 `dbac04ac5648`, por lo que no hace falta compartir los datos.
-3. **Persistencia:** los notebooks montan Google Drive y guardan checkpoints e historiales (`*_best.pt`, `*_last.pt`) en la carpeta `PROYECTO FINAL NLP - ntm-en-es`. Los pesos no se versionan en GitHub (superan el límite de tamaño); están disponibles en: **[COMPLETAR: enlace a la carpeta compartida de Drive]**.
+3. **Persistencia:** los notebooks montan Google Drive y guardan checkpoints e historiales (`*_best.pt`, `*_last.pt`) en la carpeta `PROYECTO FINAL NLP - ntm-en-es`. Los pesos no se versionan en GitHub (superan el límite de tamaño); están disponibles en: **[https://drive.google.com/drive/folders/1484BMhIDkisINPcUqG8e-xh84zciMIaC?usp=sharing]**.
 4. **Orden de ejecución:** `01_modelo_A_bilstm_atencion` → `02_modelo_b_transformer_compacto` → `03_modelo_c_transformer_base` → `04_ModeloD_TransferLearning` → `05_Evaluacion_A_D` (carga los checkpoints, evalúa los cuatro modelos en test una sola vez y genera `results/tabla_1.csv` y los `*_metrics.json`).
 5. **Sin reentrenar:** con los checkpoints en Drive basta ejecutar el notebook 05 para reproducir la Tabla 1 y las figuras.
 
