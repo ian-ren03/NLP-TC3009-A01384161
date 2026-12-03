@@ -1,10 +1,19 @@
 # PROYECTO FINAL INTEGRADOR: De Cero a Preentrenado: Evaluación Comparativa de Arquitecturas Sequence-to-Sequence en Machine Translation Neuronal
 
-**Integrantes 1: Ian Roberto Rendón Berlanga - A01384161**
+**Integrante 1: Ian Roberto Rendón Berlanga - A01384161**
 **Integrante 2: Gustavo Axel Huerta García - A00574308**
 
 ## Objetivo
 El objetivo del proyecto es construir cuatro arquitecturas de aprendizaje profundo para la tarea de **Traducción Automática Neuronal (NMT)** del inglés al español (EN to ES). A través de este estudio empírico, el equipo analizará el impacto del sesgo inductivo secuencial frente a los mecanismos de autoatención pura desde cero y la ganancia obtenida mediante Transfer Learning y ajuste fino (*Fine-Tuning*) a partir de los modelos preentrenados a gran escala.
+
+## Resumen ejecutivo
+
+- **Protocolo:** partición 80/10/10 determinista (Train 29,130 / Val 3,641 / Test 3,642), verificada con el SHA-256 Test Audit ID `dbac04ac5648`; vocabularios solo con train y `test_pairs` usado únicamente en la evaluación final.
+- **Resultado principal:** el modelo preentrenado ajustado (D-2) alcanza **57.83 BLEU** en test, frente a 36.52 del Transformer compacto (B), 34.31 del BiLSTM con atención (A) y 18.89 del Transformer base (C): el transfer learning aporta más de 21 puntos sobre el mejor modelo entrenado desde cero.
+- **Desde cero:** el Transformer compacto supera al BiLSTM con la mitad de parámetros (3.7 M frente a 7.7 M). El Transformer base, con 55 M de parámetros, queda muy por debajo porque su optimización (lr 1e-4 constante, 20 épocas) es lenta, no por un límite de la arquitectura; B y C además difieren en optimizador.
+- **Sobreajuste:** A y B sobreajustan (mejores épocas 18 y 16); en D, congelar el encoder y los embeddings (D-2) regulariza mejor que el ajuste completo (D-1) con un tercio de los parámetros entrenables.
+- **Costo:** A es el más rápido en inferencia (9.6 ms/oración) y D el más lento (123 ms); entre los modelos desde cero, C es ≈ 10 veces más lento que A.
+- **Cautelas:** el 15.5 % de las fuentes de test aparece en train; solo 31 oraciones de test superan las 18 palabras (BLEU ruidoso); el modelo base de D pudo haber visto Tatoeba durante su preentrenamiento; cada modelo se entrenó una vez (diferencias pequeñas no son concluyentes).
 
 ## Auditoría de datos
 
@@ -95,18 +104,15 @@ Tatoeba contiene varias traducciones al español para una misma oración en ingl
 
 ### Verificación preliminar en validación
 
-Evaluación rápida con decodificación greedy (`max_len = 60`) sobre las primeras 500 oraciones de **validación** (el conjunto de test no se ha usado):
-- Las oraciones con fuente repetida en train inflan ligeramente el BLEU (≈ 1.4 puntos: 35.94 vs 34.54).
-- 
+Evaluación rápida con decodificación greedy (`max_len = 60`) sobre las primeras 500 oraciones de **validación** (el conjunto de test no se usó):
+
 | Conjunto | BLEU (sacrebleu) |
 |---|---|
 | 500 oraciones de validación | 35.94 |
 | Solo oraciones cuya fuente no aparece en train (432/500) | 34.54 |
 
-- 159 tokens `<unk>` aparecen en las salidas (3.3 % de las palabras generadas). Para el BLEU, `<unk>` se reemplaza por `unk` antes de evaluar, de modo que cada token desconocido cuente como un solo error. Sin esa regla, `sacrebleu` lo divide en tres tokens (`<`, `unk`, `>`), lo que infla la longitud de la hipótesis y penaliza el BLEU (33.77 sin la regla). La misma regla se aplica a los modelos A, B y C.
-
-- Las oraciones con fuente repetida en train inflan ligeramente el BLEU (≈ 1.3 puntos).
-- 159 tokens `<unk>` aparecen en las salidas (3.3 % de las palabras generadas). La regla de conteo de `<unk>` para el BLEU final se fijará en la evaluación del Día 5.
+- Las oraciones con fuente repetida en train inflan ligeramente el BLEU (≈ 1.4 puntos).
+- 159 tokens `<unk>` aparecen en las salidas (3.3 % de las palabras generadas). Para el BLEU, `<unk>` se cuenta como un solo token (`unk`); sin esa regla, `sacrebleu` lo divide en tres tokens (`<`, `unk`, `>`), lo que infla la longitud de la hipótesis y penaliza el BLEU (33.77 sin la regla). En la evaluación final la regla se aplica a través de `clean_text`, que elimina los signos `<` y `>` en las predicciones de los cuatro modelos.
 
 Ejemplos (validación, texto normalizado):
 
@@ -121,7 +127,7 @@ Ejemplos (validación, texto normalizado):
 
 El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las palabras raras (`welcome mat`, `flower pot`) en un vocabulario a nivel de palabra, que caen en `<unk>` y llevan al decoder a generar texto incorrecto.
 
-> Estos resultados son preliminares y de validación. La evaluación oficial en test (Tabla 1) se hará una sola vez, tras entrenar los cuatro modelos.
+> Estos resultados son preliminares y de validación. La evaluación oficial en test (Tabla 1) se hizo una sola vez, tras entrenar los cuatro modelos (ver *Resultados en test*).
 
 **Atención (test):** el mapa de calor del Modelo A muestra una alineación casi diagonal y muy concentrada (pesos ≈ 1.0 en un solo token de entrada por palabra generada). Permite ver un error típico: *"knew how to"* se alinea de forma literal con *"conocia a"*, en lugar de *"sabía"*.
 
@@ -210,7 +216,7 @@ Pérdida por época:
 - Respecto al zero-shot, el fine-tuning aporta +1.9 BLEU (D-1) y +2.5 BLEU (D-2), con una reducción de la pérdida de validación de ≈ 18–20 %.
 - Un bootstrap pareado sobre las 500 oraciones de validación (1000 remuestreos) muestra que D-2 supera a D-1 en el 81.2 % de los casos: es una ventaja consistente, pero no concluyente.
 
-**Selección:** se eligió D-2 usando únicamente validación (pérdida y BLEU); `test_pairs` no se utilizó. Su checkpoint (`modeloD_D2_best`) es el que se evaluará en test.
+**Selección:** se eligió D-2 usando únicamente validación (pérdida y BLEU); `test_pairs` no se utilizó. Su checkpoint (`modeloD_D2_best`) es el que se evaluó en test (ver *Resultados en test*).
 
 ### Limitaciones
 
@@ -220,7 +226,7 @@ Pérdida por época:
 
 ## Resultados en test
 
-Evaluación única sobre `test_pairs` (3,642 pares) con el checkpoint elegido por validación en cada modelo, usando la misma función (`src/eval_utils.py`): decodificación greedy con `max_len = 64`, `clean_text` aplicada a predicciones y referencias, y BLEU con `sacrebleu`. Los cuatro modelos se entrenaron y midieron en la misma GPU (Tesla T4, Google Colab).
+Evaluación única sobre `test_pairs` (3,642 pares) con el checkpoint elegido por validación en cada modelo, usando la misma función (`src/eval_utils.py`, notebook `notebooks/05_Evaluacion_A_D.ipynb`): decodificación greedy con `max_len = 64`, `clean_text` aplicada a predicciones y referencias, y BLEU con `sacrebleu`. Los cuatro modelos se entrenaron y midieron en la misma GPU (Tesla T4, Google Colab).
 
 | Métrica | Mod. A (BiLSTM+Attn) | Mod. B (Transf. Comp.) | Mod. C (Transf. Base) | Mod. D (Fine-Tuning, D-2) |
 |---|---|---|---|---|
@@ -241,17 +247,11 @@ Evaluación única sobre `test_pairs` (3,642 pares) con el checkpoint elegido po
 **Lectura de los resultados**
 
 - **Transfer learning:** el modelo preentrenado supera por más de 21 puntos de BLEU al mejor modelo entrenado desde cero (57.83 contra 36.52), con solo 3 épocas de ajuste fino.
-- **Sesgo inductivo y capacidad:** el Transformer compacto (B) supera al BiLSTM con atención (A) en BLEU (+2.2) y en pérdida, con la mitad de parámetros. El Transformer base (C), a pesar de tener 15 veces más parámetros que A, queda muy por debajo: con lr 1e-4 constante y 20 épocas su validación converge muy lentamente (mejor época 19, val loss 2.5008), así que su resultado refleja un modelo no optimizado, no el límite de la arquitectura. B y C además difieren en optimizador (lr 1e-3 con scheduler frente a 1e-4 constante).
+- **Sesgo inductivo y capacidad:** el Transformer compacto (B) supera al BiLSTM con atención (A) en BLEU (+2.2) y en pérdida, con la mitad de parámetros. El Transformer base (C), a pesar de tener 7 veces más parámetros que A y 15 veces más que B, queda muy por debajo: con lr 1e-4 constante y 20 épocas su validación converge muy lentamente (mejor época 19, val loss 2.5008), así que su resultado refleja un modelo no optimizado, no el límite de la arquitectura. B y C además difieren en optimizador (lr 1e-3 con scheduler frente a 1e-4 constante).
 - **Fuentes repetidas en train (15.5 % de test):** quitarlas baja el BLEU en 0.54 (A), 0.83 (B) y 1.52 (C), y no lo baja en D. Es consistente con cierta memorización en los modelos desde cero, pero cada modelo se entrenó una sola vez.
 - **Oraciones largas:** solo 31 oraciones de test superan las 18 palabras, por lo que el BLEU de esa fila es muy ruidoso y no permite conclusiones firmes.
 - **Costo:** A es el más rápido en inferencia (9.6 ms/oración) y D el más lento (123 ms, al incluir tokenización y el `generate` de HuggingFace); entre los modelos desde cero, C es unas 10 veces más lento que A.
 - **Variabilidad:** B y C se entrenaron más de una vez y el BLEU de C varió en ≈ 0.7 puntos entre corridas, por lo que diferencias pequeñas no son concluyentes.
-
-Los tiempos de A y D se midieron en Colab y los de B y C en una GPU local, así que no son directamente comparables; la latencia de los cuatro modelos se medirá en la misma máquina.
-
-La brecha entre el BLEU global y el de fuentes no vistas es de 0.74 puntos en B y de 1.63 en C.
-
-**Observaciones cualitativas (test):** el Modelo B pierde información en oraciones largas y repite palabras (por ejemplo, "pasaporte" varias veces); el Modelo C genera bucles de repetición y muchos `<unk>`, coherente con un modelo sin converger.
 
 ## Análisis cualitativo de errores
 
@@ -260,7 +260,46 @@ Se compararon los cuatro modelos en 5 oraciones de test, elegidas con una regla 
 <details>
 <summary>Ver las 5 oraciones con la salida de los 4 modelos</summary>
 
-(pega aquí la salida de la celda de comparación)
+**[1]** (idx 3, 14 palabras)
+- EN: Tom asked Mary if she knew how to play that song on the flute.
+- REF: Tom le preguntó a Mary si sabía cómo tocar esa canción en flauta.
+- Mod. A: tom le pregunto a mary si conocia a tocar esa cancion sobre la flauta
+- Mod. B: tom le pregunto a mary si sabia tocar esa cancion en la flauta
+- Mod. C: tom le pregunto a mary si sabia tocar la flauta en la flauta
+- Mod. D: Tom le preguntó a Mary si sabía tocar esa canción en la flauta.
+
+**[2]** (idx 32, 10 palabras)
+- EN: I was asked to show my passport at the border.
+- REF: Me pidieron que enseñara mi pasaporte en la frontera.
+- Mod. A: me dijeron que <unk> mi pasaporte en la frontera
+- Mod. B: me pidio que <unk> mi pasaporte en la frontera
+- Mod. C: le pedi a mi pasaporte delante de la estacion
+- Mod. D: Me pidieron que mostrara mi pasaporte en la frontera.
+
+**[3]** (idx 172, 22 palabras)
+- EN: I've heard that it's impossible to sound like a native speaker unless one starts speaking the language before the age of twelve.
+- REF: Oí que es imposible sonar como un hablante nativo a menos que uno empiece a hablar la lengua antes de los doce años.
+- Mod. A: he oido que es imposible sonar como un hablante nativo a menos un sitio hablando antes de doce doce
+- Mod. B: he oido que es imposible sonar como un hablante nativo que come a la edad menos una edad antes de una vez a la nuestra edad
+- Mod. C: he oido ser una forma de aprender como un hablante nativo como a la lengua de como a los nativo
+- Mod. D: He oído que es imposible sonar como un hablante nativo a menos que uno empiece a hablar el idioma antes de los doce años.
+
+**[4]** (idx 2375, 21 palabras)
+- EN: As soon as I can get my son to scan our family photos, I'll upload some of them to our website.
+- REF: Tan pronto como pueda hacer que mi hijo escanee nuestras fotos familiares, subiré algunas a nuestro sitio web.
+- Mod. A: tan pronto como pueda llegar a <unk> a nuestra familia <unk> a nuestra familia
+- Mod. B: tan pronto como pueda llegar a mi hijo a nuestra familia <unk> nuestras fotos a nuestro sitio web y espero que te <unk>
+- Mod. C: como yo tan <unk> como mi hijo pueda hacer mis <unk> en nuestra casa de mis hijos en nuestra casa
+- Mod. D: Tan pronto como consiga que mi hijo escanee las fotos de nuestra familia, subiré algunas de ellas a nuestro sitio web.
+
+**[5]** (idx 3360, 25 palabras)
+- EN: The Australian Prime Minister has said that he does not intend to engage in megaphone diplomacy with Egypt over the jailing of an Australian journalist.
+- REF: El primer ministro australiano ha dicho que no va a iniciar una escaramuza diplomática por el encarcelamiento de un periodista australiano.
+- Mod. A: el primer primer ministro ha dicho que no quiere estar de <unk> en <unk> con egipto sobre un <unk> de una <unk> <unk> con egipto sobre un <unk> de una <unk> <unk> con egipto sobre un <unk> de una <unk> <unk> con egipto sobre un <unk> de una <unk> <unk> con egipto sobre un <unk> de una <unk> <unk> con egipto sobre un <unk>
+- Mod. B: el primer ministro ha dicho que no quiere pensar en <unk> en <unk> con un <unk> de egipto
+- Mod. C: el <unk> <unk> <unk> <unk> ha <unk> a tom en una <unk> que no ha <unk> en un <unk>
+- Mod. D: El Primer Ministro australiano ha dicho que no tiene intención de participar en la diplomacia de megáfonos con Egipto por el encarcelamiento de un periodista australiano.
+
 
 </details>
 
@@ -293,6 +332,14 @@ Se compararon los cuatro modelos en 5 oraciones de test, elegidas con una regla 
 - Cinco oraciones ilustran patrones, no los miden; los números de la tabla de resultados son la evidencia cuantitativa.
 - Los modelos `opus-mt` se entrenaron con datos de OPUS, que incluyen Tatoeba. Que D reproduzca casi literalmente la referencia en la oración 3 no se puede distinguir de una posible memorización.
 - Las explicaciones de los errores son hipótesis coherentes con lo observado (y con los mapas de atención en el caso de A), no experimentos controlados.
+
+## Reproducción
+
+1. **Entorno:** Google Colab con GPU (los resultados se obtuvieron en una Tesla T4). Clonar el repositorio e instalar dependencias: `pip install -r requirements.txt`.
+2. **Datos:** cada notebook descarga `spa.txt` (ManyThings) y ejecuta el bloque oficial de partición; un `assert` verifica el SHA-256 `dbac04ac5648`, por lo que no hace falta compartir los datos.
+3. **Persistencia:** los notebooks montan Google Drive y guardan checkpoints e historiales (`*_best.pt`, `*_last.pt`) en la carpeta `PROYECTO FINAL NLP - ntm-en-es`. Los pesos no se versionan en GitHub (superan el límite de tamaño); están disponibles en: **[COMPLETAR: enlace a la carpeta compartida de Drive]**.
+4. **Orden de ejecución:** `01_modelo_A_bilstm_atencion` → `02_modelo_b_transformer_compacto` → `03_modelo_c_transformer_base` → `04_ModeloD_TransferLearning` → `05_Evaluacion_A_D` (carga los checkpoints, evalúa los cuatro modelos en test una sola vez y genera `results/tabla_1.csv` y los `*_metrics.json`).
+5. **Sin reentrenar:** con los checkpoints en Drive basta ejecutar el notebook 05 para reproducir la Tabla 1 y las figuras.
 
 ## Estado del proyecto
 
