@@ -123,6 +123,10 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 
 > Estos resultados son preliminares y de validación. La evaluación oficial en test (Tabla 1) se hará una sola vez, tras entrenar los cuatro modelos.
 
+**Atención (test):** el mapa de calor del Modelo A muestra una alineación casi diagonal y muy concentrada (pesos ≈ 1.0 en un solo token de entrada por palabra generada). Permite ver un error típico: *"knew how to"* se alinea de forma literal con *"conocia a"*, en lugar de *"sabía"*.
+
+![Atención del Modelo A](figures/modelo_a_atencion.png)
+
 ## Modelo B: Transformer compacto (desde cero)
 
 **Implementación:** PyTorch, en `src/transformer.py`. Notebook: `notebooks/02_modelo_b_transformer_compacto.ipynb`.
@@ -138,8 +142,7 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 | Otros | gradient clipping 1.0, mixed precision |
 | **Parámetros entrenables** | **3,686,619** |
 
-**Entrenamiento:** la validación mejora hasta la época 16 (val loss 1.8293, perplejidad 6.23) y después sube hasta 1.9131 en la época 25, mientras la pérdida de entrenamiento baja de 0.86 a 0.55. Es sobreajuste claro; el modelo evaluado en test es el checkpoint de la época 16. Tiempo por época ≈ 8.8 s (RTX 4050 laptop).
-
+**Entrenamiento:** la validación mejora hasta la época 16 (val loss 1.8109, perplejidad 6.12) y después sube hasta 1.9088 en la época 25, mientras la pérdida de entrenamiento baja a 0.54. Es sobreajuste claro; el modelo evaluado en test es el checkpoint de la época 16. Tiempo por época ≈ 14 s (Tesla T4).
 ![Curvas del Modelo B](figures/modelo_b_curvas.png)
 
 ![Atención del Modelo B](figures/modelo_b_atencion.png)
@@ -158,7 +161,7 @@ El primer ejemplo muestra una confusión ser/estar; el segundo, el efecto de las
 | Otros | gradient clipping 1.0, mixed precision |
 | **Parámetros entrenables** | **55,158,107** |
 
-**Entrenamiento:** la validación baja de 5.14 a 2.4990 (perplejidad 12.17) y todavía sigue bajando en la época 20, con el train en 1.60. **El modelo no llegó a converger** con este presupuesto (lr 1e-4 constante, 20 épocas); no se observa sobreajuste. Su rendimiento en test debe leerse como el de un modelo sin entrenar por completo, no como el límite de la arquitectura. Tiempo por época ≈ 44 s (RTX 4050 laptop).
+**Entrenamiento:** la validación baja de forma sostenida hasta la época 19 (val loss 2.5008, perplejidad 12.19) y se aplana en la 20 (2.5052), con el train en 1.62 (brecha ≈ 0.88). La mejora por época se vuelve muy lenta, pero el modelo queda lejos de B (1.81): con lr 1e-4 constante y sin warmup, el Transformer base optimiza despacio. Tiempo por época ≈ 57 s (Tesla T4).
 
 ![Curvas del Modelo C](figures/modelo_c_curvas.png)
 
@@ -215,21 +218,34 @@ Pérdida por época:
 - La pérdida de D está medida en subpalabras y la de A en palabras, así que no son directamente comparables entre modelos; solo se comparan las curvas dentro de cada modelo.
 - El BLEU de validación es preliminar (500 oraciones, decodificación greedy). La pérdida zero-shot se calculó en fp32 en CPU, mientras las demás pérdidas usaron fp16 en GPU.
 
-## Resultados en test (parciales)
+## Resultados en test
 
-Evaluación única sobre `test_pairs` con el checkpoint elegido por validación. Los modelos A y D se evaluarán con la misma función.
+Evaluación única sobre `test_pairs` (3,642 pares) con el checkpoint elegido por validación en cada modelo, usando la misma función (`src/eval_utils.py`): decodificación greedy con `max_len = 64`, `clean_text` aplicada a predicciones y referencias, y BLEU con `sacrebleu`. Los cuatro modelos se entrenaron y midieron en la misma GPU (Tesla T4, Google Colab).
 
-| Métrica | Mod. A | Mod. B | Mod. C | Mod. D |
+| Métrica | Mod. A (BiLSTM+Attn) | Mod. B (Transf. Comp.) | Mod. C (Transf. Base) | Mod. D (Fine-Tuning, D-2) |
 |---|---|---|---|---|
-| Corpus BLEU global | pendiente | 36.41 | 19.57 | pendiente |
-| BLEU oraciones medias (8–18 pal.) | pendiente | 36.66 | 19.79 | pendiente |
-| BLEU oraciones largas (> 18 pal.) | pendiente | 25.14 | 7.32 | pendiente |
-| BLEU en fuentes no vistas en train | pendiente | 35.67 | 17.94 | pendiente |
-| Loss en test | pendiente | 1.8233 | 2.4958 | pendiente |
-| Perplejidad en test | pendiente | 6.19 | 12.13 | pendiente |
-| Parámetros entrenables | 7,683,419 | 3,686,619 | 55,158,107 | 25,486,336 (D-2) |
-| Tiempo / época | ≈ 8 s (Colab) | ≈ 8.8 s (local) | ≈ 44 s (local) | ≈ 64 s (Colab) |
-| Latencia (ms/oración) | pendiente | 25.61 | 88.12 | pendiente |
+| Corpus BLEU global | 34.31 | 36.52 | 18.89 | **57.83** |
+| BLEU oraciones medias, 8–18 pal. (n = 3,611) | 34.56 | 36.76 | 19.16 | **57.78** |
+| BLEU oraciones largas, > 18 pal. (n = 31) | 24.05 | 25.05 | 6.38 | **58.78** |
+| BLEU en fuentes no vistas en train (n = 3,078) | 33.77 | 35.69 | 17.37 | **58.96** |
+| Loss en test | 1.8359 | 1.7970 | 2.5134 | 0.5363 * |
+| Perplejidad en test | 6.27 | 6.03 | 12.35 | 1.71 * |
+| Parámetros entrenables | 7,683,419 | 3,686,619 | 55,158,107 | 25,486,336 ** |
+| Tiempo / época (s, T4) | 8.3 | 14.0 | 57.4 | 64.0 *** |
+| Latencia (ms/oración, T4) | 9.63 | 40.14 | 97.65 | 123.32 |
+
+\* La pérdida y perplejidad de D son por subpalabra (vocabulario SentencePiece); las de A, B y C son por palabra, por lo que no son comparables entre sí.
+\*\* D-2 entrena solo el decoder; el modelo completo tiene ≈ 77.9 M de parámetros.
+\*\*\* D usa batch de 32 (A, B y C usan 64).
+
+**Lectura de los resultados**
+
+- **Transfer learning:** el modelo preentrenado supera por más de 21 puntos de BLEU al mejor modelo entrenado desde cero (57.83 contra 36.52), con solo 3 épocas de ajuste fino.
+- **Sesgo inductivo y capacidad:** el Transformer compacto (B) supera al BiLSTM con atención (A) en BLEU (+2.2) y en pérdida, con la mitad de parámetros. El Transformer base (C), a pesar de tener 15 veces más parámetros que A, queda muy por debajo: con lr 1e-4 constante y 20 épocas su validación converge muy lentamente (mejor época 19, val loss 2.5008), así que su resultado refleja un modelo no optimizado, no el límite de la arquitectura. B y C además difieren en optimizador (lr 1e-3 con scheduler frente a 1e-4 constante).
+- **Fuentes repetidas en train (15.5 % de test):** quitarlas baja el BLEU en 0.54 (A), 0.83 (B) y 1.52 (C), y no lo baja en D. Es consistente con cierta memorización en los modelos desde cero, pero cada modelo se entrenó una sola vez.
+- **Oraciones largas:** solo 31 oraciones de test superan las 18 palabras, por lo que el BLEU de esa fila es muy ruidoso y no permite conclusiones firmes.
+- **Costo:** A es el más rápido en inferencia (9.6 ms/oración) y D el más lento (123 ms, al incluir tokenización y el `generate` de HuggingFace); entre los modelos desde cero, C es unas 10 veces más lento que A.
+- **Variabilidad:** B y C se entrenaron más de una vez y el BLEU de C varió en ≈ 0.7 puntos entre corridas, por lo que diferencias pequeñas no son concluyentes.
 
 Los tiempos de A y D se midieron en Colab y los de B y C en una GPU local, así que no son directamente comparables; la latencia de los cuatro modelos se medirá en la misma máquina.
 
@@ -237,13 +253,54 @@ La brecha entre el BLEU global y el de fuentes no vistas es de 0.74 puntos en B 
 
 **Observaciones cualitativas (test):** el Modelo B pierde información en oraciones largas y repite palabras (por ejemplo, "pasaporte" varias veces); el Modelo C genera bucles de repetición y muchos `<unk>`, coherente con un modelo sin converger.
 
+## Análisis cualitativo de errores
+
+Se compararon los cuatro modelos en 5 oraciones de test, elegidas con una regla fija antes de ver resultados (`get_qualitative_indices`): 2 de longitud media (10–15 palabras, índices 3 y 32) y 3 largas (> 20 palabras, índices 172, 2375 y 3360). Las salidas de A, B y C aparecen normalizadas (minúsculas, sin acentos ni puntuación), porque se entrenaron con texto limpio; D genera texto original. Para el BLEU, ambas se normalizan con `clean_text`.
+
+<details>
+<summary>Ver las 5 oraciones con la salida de los 4 modelos</summary>
+
+(pega aquí la salida de la celda de comparación)
+
+</details>
+
+### Resumen
+
+| # | Palabras | Modelo A | Modelo B | Modelo C | Modelo D |
+|---|---|---|---|---|---|
+| 1 | 14 | error de significado | correcta | repite y omite | correcta |
+| 2 | 10 | `<unk>` + cambio de sentido | `<unk>` en el verbo | alucinación | correcta |
+| 3 | 22 | se degrada tras la 1.ª cláusula | se degrada tras la 1.ª cláusula | colapsa | fiel |
+| 4 | 21 | `<unk>`, omite y repite | `<unk>`, error y añade texto | colapsa | fiel (parafrasea) |
+| 5 | 25 | bucle hasta `max_len` | trunca, `<unk>` | casi todo `<unk>` | fiel (literal) |
+
+### Hallazgos
+
+**1. Vocabulario a nivel de palabra (A, B, C).** En las oraciones 2, 4 y 5, A y B generan `<unk>` justo en las palabras raras o muy flexionadas (*enseñara*, *escanee*, *megáfonos*, *encarcelamiento*), y C lo hace en casi toda la oración 5. Con vocabularios de 5,453 (EN) y 8,027 (ES) palabras y `min_freq = 2`, cualquier forma que no apareció dos veces en train se pierde; la tasa de `<unk>` en test es de ≈ 4.4 % en español. D usa subpalabras (SentencePiece), puede componer *mostrara* o *escanee* aunque sean raras, y no genera `<unk>` en ninguna de las 5.
+
+**2. Degradación en oraciones largas (A y B).** En las oraciones 3 y 4, A y B traducen bien el primer tramo (*"he oído que es imposible sonar como un hablante nativo"*, *"tan pronto como pueda…"*) y se desvían después: A deja la condición final en *"a menos un sitio hablando antes de doce doce"*, y B inventa *"que come a la edad menos una edad…"* y añade *"y espero que te <unk>"*, un texto que no está en la fuente. Es coherente con la acumulación de errores de la generación autorregresiva con teacher forcing: tras un token equivocado, el decoder condiciona en su propia salida errónea (exposure bias). Los modelos pequeños, entrenados con solo 29 mil pares, tienen poca capacidad para recuperarse.
+
+**3. Repeticiones y bucles (A y C).** En la oración 5, A cae en un bucle (*"con egipto sobre un <unk> de una <unk> <unk>"* repetido) y solo se detiene al llegar a `max_len = 64`: la decodificación greedy no incluye ningún mecanismo contra repeticiones y la atención vuelve a las mismas posiciones de la fuente sin cobertura. C repite *"la flauta en la flauta"* en la oración 1 y *"como"* en la 3.
+
+**4. El Modelo C está poco optimizado.** Sus salidas son fluidas a tramos pero poco ancladas a la fuente: *"le pedí a mi pasaporte delante de la estación"* (oración 2), o la aparición de *"tom"* en la oración 5, que no está en la frase. Es consistente con su pérdida de validación (2.50 frente a 1.81 de B) y con que, tras 20 épocas con lr 1e-4, la atención cruzada aún no se alinea bien con la entrada. Con 55 M de parámetros y el presupuesto de entrenamiento usado, su desempeño refleja falta de convergencia, no solo el límite de la arquitectura.
+
+**5. Errores de A y B en oraciones medias.** En la oración 1, A traduce *"knew how to"* como *"conocía a"*; el mapa de atención de A (ver arriba) muestra la alineación literal de *knew→conocia* y *how→a*, que explica el error. B resuelve bien la misma estructura (*"sabía tocar"*), señal de que la autoatención capta mejor la dependencia entre *knew how to* y el verbo siguiente en esta oración, aunque una sola oración no basta para generalizarlo. En la oración 2, A cambia el sentido (*"me dijeron que…"* en vez de *"me pidieron que…"*) y B conserva el sentido, con una conjugación incorrecta (*"pidió"*).
+
+**6. D acierta por el preentrenamiento, y sus diferencias con la referencia son paráfrasis válidas.** D es fiel en las cinco: resuelve el subjuntivo (*mostrara*), las cláusulas largas y el modismo *megaphone diplomacy* (*"diplomacia de megáfonos"*, traducción literal). Sus discrepancias con la referencia son sinónimos o reformulaciones (*idioma* en vez de *lengua*, *consiga que* en vez de *pueda hacer que*, la oración 5 contra la traducción libre *"escaramuza diplomática"*). Como el BLEU mide solapamiento de n-gramas, subestima la calidad real de D en estos casos.
+
+### Cautelas
+
+- Cinco oraciones ilustran patrones, no los miden; los números de la tabla de resultados son la evidencia cuantitativa.
+- Los modelos `opus-mt` se entrenaron con datos de OPUS, que incluyen Tatoeba. Que D reproduzca casi literalmente la referencia en la oración 3 no se puede distinguir de una posible memorización.
+- Las explicaciones de los errores son hipótesis coherentes con lo observado (y con los mapas de atención en el caso de A), no experimentos controlados.
+
 ## Estado del proyecto
 
 | Componente | Estado |
 |---|---|
 | Datos, protocolo y auditoría (SHA-256) | Completado |
 | Modelo A: BiLSTM + atención | Entrenado |
-| Modelo B: Transformer compacto | Pendiente |
-| Modelo C: Transformer base | Pendiente |
+| Modelo B: Transformer compacto | Entrenado |
+| Modelo C: Transformer base | Entrenado |
 | Modelo D: fine-tuning | Entrenado |
-| Evaluación en test y Tabla 1 | Pendiente |
+| Evaluación en test y Tabla 1 | Completado |
