@@ -59,5 +59,34 @@ class BiLSTMAttnNMT(nn.Module):
     enc_out, mask, state = self.encode(src, src_lens)
     logits, _, alpha = self.decode(tgt_in, state, enc_out, mask)
     return logits, alpha
-    
+
+class BiLSTMEvalAdapter(nn.Module):
+    """Da al Modelo A la misma interfaz que los Transformers: forward(src, tgt_in) y generate_greedy."""
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.pad_idx = model.pad_idx
+
+    def forward(self, src, tgt_in):
+        lens = (src != self.pad_idx).sum(1)
+        logits, _ = self.model(src, lens, tgt_in)
+        return logits
+
+    @torch.no_grad()
+    def generate_greedy(self, src, sos_idx, eos_idx, max_len=64, return_attn=False):
+        lens = (src != self.pad_idx).sum(1)
+        enc_out, mask, state = self.model.encode(src, lens)
+        tok = torch.full((src.size(0), 1), sos_idx, dtype=torch.long, device=src.device)
+        ids, attns = [tok], []
+        finished = torch.zeros(src.size(0), dtype=torch.bool, device=src.device)
+        for _ in range(max_len):
+            logits, state, alpha = self.model.decode(tok, state, enc_out, mask)
+            tok = logits[:, -1].argmax(-1, keepdim=True)
+            ids.append(tok)
+            attns.append(alpha[:, -1:, :])
+            finished |= tok.squeeze(1) == eos_idx
+            if finished.all():
+                break
+        out = torch.cat(ids, dim=1)
+        return (out, torch.cat(attns, dim=1)) if return_attn else out
       
