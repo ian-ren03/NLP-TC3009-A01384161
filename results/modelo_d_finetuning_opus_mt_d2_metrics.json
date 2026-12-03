@@ -1,0 +1,71 @@
+{
+  "model_name": "modelo_d_finetuning_opus_mt_d2",
+  "trainable_params": 25486336,
+  "best_epoch": 3,
+  "best_val_loss": 0.5613,
+  "avg_epoch_time_s": 63.99,
+  "test_loss": 0.5363,
+  "test_perplexity": 1.71,
+  "inference_latency_ms": 123.32,
+  "bleu_global": 57.83,
+  "bleu_medium_8_18": 57.78,
+  "bleu_long_gt_18": 58.78,
+  "n_medium": 3611,
+  "n_long": 31,
+  "bleu_unseen_test": 58.96,
+  "n_unseen": 3078,
+  "history": {
+    "train_loss": [
+      0.608696307538591,
+      0.5474278454502882,
+      0.5193395876328061
+    ],
+    "val_loss": [
+      0.5687123000998556,
+      0.5613878974714922,
+      0.5612681374088961
+    ],
+    "epoch_time": [
+      69.61815595626831,
+      58.989229679107666,
+      63.3663125038147
+    ]
+  },
+  "qualitative_examples": [
+    {
+      "test_idx": 3,
+      "src_en": "Tom asked Mary if she knew how to play that song on the flute.",
+      "ref_es": "Tom le preguntó a Mary si sabía cómo tocar esa canción en flauta.",
+      "pred_es": "Tom le preguntó a Mary si sabía tocar esa canción en la flauta.",
+      "src_words": 14
+    },
+    {
+      "test_idx": 32,
+      "src_en": "I was asked to show my passport at the border.",
+      "ref_es": "Me pidieron que enseñara mi pasaporte en la frontera.",
+      "pred_es": "Me pidieron que mostrara mi pasaporte en la frontera.",
+      "src_words": 10
+    },
+    {
+      "test_idx": 172,
+      "src_en": "I've heard that it's impossible to sound like a native speaker unless one starts speaking the language before the age of twelve.",
+      "ref_es": "Oí que es imposible sonar como un hablante nativo a menos que uno empiece a hablar la lengua antes de los doce años.",
+      "pred_es": "He oído que es imposible sonar como un hablante nativo a menos que uno empiece a hablar el idioma antes de los doce años.",
+      "src_words": 22
+    },
+    {
+      "test_idx": 2375,
+      "src_en": "As soon as I can get my son to scan our family photos, I'll upload some of them to our website.",
+      "ref_es": "Tan pronto como pueda hacer que mi hijo escanee nuestras fotos familiares, subiré algunas a nuestro sitio web.",
+      "pred_es": "Tan pronto como consiga que mi hijo escanee las fotos de nuestra familia, subiré algunas de ellas a nuestro sitio web.",
+      "src_words": 21
+    },
+    {
+      "test_idx": 3360,
+      "src_en": "The Australian Prime Minister has said that he does not intend to engage in megaphone diplomacy with Egypt over the jailing of an Australian journalist.",
+      "ref_es": "El primer ministro australiano ha dicho que no va a iniciar una escaramuza diplomática por el encarcelamiento de un periodista australiano.",
+      "pred_es": "El Primer Ministro australiano ha dicho que no tiene intención de participar en la diplomacia de megáfonos con Egipto por el encarcelamiento de un periodista australiano.",
+      "src_words": 25
+    }
+  ]
+}
