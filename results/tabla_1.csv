@@ -1,0 +1,11 @@
+,Mod. A (BiLSTM+Attn),Mod. B (Transf. Comp.),Mod. C (Transf. Base),Mod. D (Fine-Tuning)
+Corpus BLEU global,34.31,36.52,18.89,57.83
+BLEU oraciones medias (8-18),34.56,36.76,19.16,57.78
+BLEU oraciones largas (>18),24.05,25.05,6.38,58.78
+BLEU fuentes no vistas,33.77,35.69,17.37,58.96
+Loss en test,1.8359,1.797,2.5134,0.5363
+Perplejidad en test,6.27,6.03,12.35,1.71
+Parámetros entrenables,7683419.0,3686619.0,55158107.0,25486336.0
+Tiempo/época (s),8.25,13.97,57.4,63.99
+Latencia (ms/oración),10.19,36.97,98.74,123.32
+"Latencia (ms/oración), misma GPU",9.63,40.14,97.65,123.32
